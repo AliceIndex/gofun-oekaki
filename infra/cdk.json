@@ -1,0 +1,15 @@
+{
+  "app": "python app.py",
+  "context": {
+    "allowedOrigins": ["https://aliceindex.github.io"],
+    "logRetentionDays": 14,
+    "maxArtCount": "1000",
+    "maxImageBytes": "1048576",
+    "lockTimeoutSeconds": "900",
+    "drawDurationSeconds": "300",
+    "putUrlExpiresSeconds": "600",
+    "getUrlExpiresSeconds": "1800",
+    "galleryDefaultLimit": "50",
+    "budgetAlertEmail": ""
+  }
+}

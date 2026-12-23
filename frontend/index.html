@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>5分お絵かきゲーム</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="brand">5分お絵かき</h1>
+    <nav id="nav-bar" class="nav hidden" aria-label="メインメニュー">
+      <button type="button" class="nav-btn" data-view="home">お題・スタート</button>
+      <button type="button" class="nav-btn" data-view="gallery">ギャラリー</button>
+      <button type="button" id="logout-btn" class="nav-btn subtle">合言葉変更</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- 合言葉入力画面 -->
+    <section id="auth-view" class="card view">
+      <h2>合言葉を入力</h2>
+      <p class="muted">身内限定のゲームです。共有された合言葉を入力してください。</p>
+      <form id="auth-form" class="stack">
+        <label class="field">
+          <span>合言葉</span>
+          <input type="password" id="passcode-input" required autocomplete="current-password" placeholder="合言葉を入力">
+        </label>
+        <label class="field">
+          <span>ニックネーム（任意）</span>
+          <input type="text" id="nickname-input" maxlength="40" placeholder="例: たろう">
+        </label>
+        <button type="submit" class="btn primary">はじめる</button>
+      </form>
+    </section>
+
+    <!-- ホーム / お題投入画面 -->
+    <section id="home-view" class="view hidden">
+      <div class="grid-two">
+        <div class="card">
+          <h2>絵を描く（5分）</h2>
+          <p class="muted">ストックされているお題をランダムで1つ引いて、5分でお絵かきします。</p>
+          <button type="button" id="start-draw-btn" class="btn primary large">お題を引いて描く</button>
+        </div>
+
+        <div class="card">
+          <h2>お題を投入する</h2>
+          <form id="prompt-form" class="stack">
+            <label class="field">
+              <span>お題（100文字まで）</span>
+              <input type="text" id="prompt-text" maxlength="100" required placeholder="例: 空飛ぶたこ焼き">
+            </label>
+            <label class="field">
+              <span>お題の投稿者名（任意）</span>
+              <input type="text" id="prompt-author" maxlength="40" placeholder="未入力ならニックネームを使用">
+            </label>
+            <button type="submit" class="btn">お題を追加する</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- 描画画面 -->
+    <section id="draw-view" class="card view hidden">
+      <div class="draw-header">
+        <div>
+          <span class="badge">お題</span>
+          <strong id="current-prompt" class="prompt-title">-</strong>
+          <span id="current-prompt-author" class="muted small"></span>
+        </div>
+        <div id="timer-display" class="timer" aria-live="off">05:00</div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="draw-canvas" width="900" height="675"></canvas>
+      </div>
+
+      <div class="toolbar">
+        <div class="tool-group" id="color-palette" aria-label="色選択">
+          <button type="button" class="swatch active" data-color="#222222" style="background:#222222" aria-label="黒"></button>
+          <button type="button" class="swatch" data-color="#e53935" style="background:#e53935" aria-label="赤"></button>
+          <button type="button" class="swatch" data-color="#1e88e5" style="background:#1e88e5" aria-label="青"></button>
+          <button type="button" class="swatch" data-color="#43a047" style="background:#43a047" aria-label="緑"></button>
+          <button type="button" class="swatch" data-color="#fb8c00" style="background:#fb8c00" aria-label="オレンジ"></button>
+          <button type="button" class="swatch" data-color="#8e24aa" style="background:#8e24aa" aria-label="紫"></button>
+          <button type="button" class="swatch" data-color="#8d6e63" style="background:#8d6e63" aria-label="茶"></button>
+          <button type="button" class="swatch" data-color="#fdd835" style="background:#fdd835" aria-label="黄"></button>
+        </div>
+
+        <label class="tool-group width-control">
+          <span class="small">太さ</span>
+          <input type="range" id="brush-size" min="2" max="32" value="6">
+        </label>
+
+        <div class="tool-group">
+          <button type="button" id="pen-btn" class="btn small active-tool">ペン</button>
+          <button type="button" id="eraser-btn" class="btn small">消しゴム</button>
+          <button type="button" id="undo-btn" class="btn small">1つ戻る</button>
+        </div>
+      </div>
+
+      <div class="draw-actions">
+        <button type="button" id="submit-draw-btn" class="btn primary">描き終わった（提出する）</button>
+        <button type="button" id="retry-submit-btn" class="btn primary hidden">提出をやり直す</button>
+      </div>
+      <p id="draw-status" class="muted small"></p>
+    </section>
+
+    <!-- ギャラリー画面 -->
+    <section id="gallery-view" class="view hidden">
+      <div class="gallery-header">
+        <h2>みんなのギャラリー</h2>
+        <button type="button" id="refresh-gallery-btn" class="btn">更新</button>
+      </div>
+      <div id="gallery-grid" class="gallery-grid"></div>
+      <div class="gallery-footer">
+        <button type="button" id="load-more-btn" class="btn hidden">もっと見る</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
