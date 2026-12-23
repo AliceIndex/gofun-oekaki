@@ -517,9 +517,19 @@ def lambda_handler(event: dict[str, Any], _context: Any) -> dict[str, Any]:
     global _DDB_CLIENT, _S3_CLIENT, _CONFIG
     if _DDB_CLIENT is None or _S3_CLIENT is None or _CONFIG is None:
         import boto3
+        from botocore.config import Config as BotoConfig
 
         _CONFIG = Config.from_env()
-        _DDB_CLIENT = boto3.client("dynamodb")
-        _S3_CLIENT = boto3.client("s3")
+        region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
+        _DDB_CLIENT = boto3.client("dynamodb", region_name=region)
+        _S3_CLIENT = boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com" if region else None,
+            config=BotoConfig(
+                signature_version="s3v4",
+                s3={"addressing_style": "virtual"},
+            ),
+        )
 
     return dispatch(event, _DDB_CLIENT, _S3_CLIENT, _CONFIG)

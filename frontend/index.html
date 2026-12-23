@@ -78,7 +78,9 @@
         <!-- メイン描画エリア -->
         <div class="draw-main">
           <div id="canvas-wrap" class="canvas-wrap">
-            <canvas id="draw-canvas" width="900" height="675"></canvas>
+            <div id="canvas-viewport" class="canvas-viewport">
+              <canvas id="draw-canvas" width="900" height="675"></canvas>
+            </div>
           </div>
 
           <!-- ツールバー：ツール選択 & 編集操作 -->
@@ -89,6 +91,13 @@
               <button type="button" class="btn small tool-btn" data-tool="eraser" title="消しゴム (E)">消しゴム</button>
               <button type="button" class="btn small tool-btn" data-tool="fill" title="塗りつぶし (G)">バケツ</button>
               <button type="button" class="btn small tool-btn" data-tool="eyedropper" title="スポイト (I)">スポイト</button>
+              <button type="button" class="btn small tool-btn" data-tool="pan" title="移動 (Space)">✋移動</button>
+            </div>
+
+            <div class="tool-group zoom-controls" aria-label="ズーム操作">
+              <button type="button" id="zoom-out-btn" class="btn small" title="縮小">−</button>
+              <button type="button" id="zoom-reset-btn" class="btn small zoom-label" title="100%に戻す">100%</button>
+              <button type="button" id="zoom-in-btn" class="btn small" title="拡大">＋</button>
             </div>
 
             <div class="tool-group" aria-label="編集操作">
@@ -162,7 +171,7 @@
         <button type="button" id="retry-submit-btn" class="btn primary hidden">提出をやり直す</button>
       </div>
       <p id="draw-status" class="muted small"></p>
-      <p class="muted tiny shortcuts-hint">PCショートカット: Ctrl+Z 戻す / Ctrl+Shift+Z やり直し / B ペン / M マーカー / E 消しゴム / G バケツ / I スポイト / [ ] 太さ</p>
+      <p class="muted tiny shortcuts-hint">PC: Ctrl+Z 戻す / Ctrl+Shift+Z やり直し / B ペン / M マーカー / E 消しゴム / G バケツ / I スポイト / Space+ドラッグ 移動 / Ctrl+ホイール ズーム / [ ] 太さ　｜　スマホ・iPad: 2本指ピンチでズーム・移動</p>
     </section>
 
     <!-- ギャラリー画面 -->

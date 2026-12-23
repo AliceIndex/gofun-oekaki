@@ -32,6 +32,15 @@
     drawing: false,
     lastPoint: null,
     prevMid: null,
+    // Zoom & pan
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    spaceHeld: false,
+    panning: false,
+    panStart: null,
+    activePointers: new Map(),
+    pinchStart: null,
     // Layers (index 0 = bottom, last = top)
     layers: [],
     nextLayerNum: 1,
@@ -64,7 +73,11 @@
     currentPromptAuthor: document.getElementById("current-prompt-author"),
     timerDisplay: document.getElementById("timer-display"),
     canvasWrap: document.getElementById("canvas-wrap"),
+    canvasViewport: document.getElementById("canvas-viewport"),
     canvas: document.getElementById("draw-canvas"),
+    zoomInBtn: document.getElementById("zoom-in-btn"),
+    zoomOutBtn: document.getElementById("zoom-out-btn"),
+    zoomResetBtn: document.getElementById("zoom-reset-btn"),
     colorPalette: document.getElementById("color-palette"),
     colorPicker: document.getElementById("color-picker"),
     recentColors: document.getElementById("recent-colors"),
@@ -351,7 +364,66 @@
     document.querySelectorAll(".tool-btn").forEach((btn) => {
       btn.classList.toggle("active-tool", btn.dataset.tool === tool);
     });
+    el.canvas.classList.toggle("pan-cursor", tool === "pan" || state.spaceHeld);
     updateBrushUI();
+  }
+
+  // ---- Zoom & Pan ----
+  const MIN_ZOOM = 0.5;
+  const MAX_ZOOM = 4;
+
+  function applyCanvasTransform() {
+    el.canvas.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    el.zoomResetBtn.textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+
+  function resetZoom() {
+    state.zoom = 1;
+    state.panX = 0;
+    state.panY = 0;
+    applyCanvasTransform();
+  }
+
+  function setZoom(nextZoom, pivotClientX = null, pivotClientY = null) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+    if (clamped === state.zoom) return;
+
+    if (pivotClientX !== null && pivotClientY !== null) {
+      const vpRect = el.canvasViewport.getBoundingClientRect();
+      const cx = vpRect.left + vpRect.width / 2;
+      const cy = vpRect.top + vpRect.height / 2;
+      const ratio = clamped / state.zoom;
+      state.panX = (pivotClientX - cx) - ((pivotClientX - cx) - state.panX) * ratio;
+      state.panY = (pivotClientY - cy) - ((pivotClientY - cy) - state.panY) * ratio;
+    }
+
+    state.zoom = clamped;
+    if (clamped <= 1) {
+      state.panX = Math.max(-240, Math.min(240, state.panX));
+      state.panY = Math.max(-180, Math.min(180, state.panY));
+    }
+    applyCanvasTransform();
+  }
+
+  function cancelActiveStroke() {
+    if (!state.drawing) return;
+    const layer = getActiveLayer();
+    if (layer && state.activeStrokeBefore) {
+      layer.ctx.putImageData(state.activeStrokeBefore, 0, 0);
+      renderDisplayCanvas();
+    }
+    state.drawing = false;
+    state.lastPoint = null;
+    state.prevMid = null;
+    state.activeStrokeBefore = null;
+  }
+
+  function getPointerDistance(p1, p2) {
+    return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  }
+
+  function getPointerCenter(p1, p2) {
+    return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
   }
 
   function setColor(hex, recordRecent = true) {
@@ -492,6 +564,38 @@
   }
 
   function startStroke(evt) {
+    state.activePointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+
+    // Switch to 2-finger pinch zoom / pan when a second touch arrives
+    if (state.activePointers.size >= 2) {
+      evt.preventDefault();
+      cancelActiveStroke();
+      state.panning = false;
+      const pts = Array.from(state.activePointers.values());
+      state.pinchStart = {
+        distance: Math.max(10, getPointerDistance(pts[0], pts[1])),
+        center: getPointerCenter(pts[0], pts[1]),
+        zoom: state.zoom,
+        panX: state.panX,
+        panY: state.panY,
+      };
+      return;
+    }
+
+    // Pan tool or Space + drag
+    if (state.tool === "pan" || state.spaceHeld) {
+      evt.preventDefault();
+      state.panning = true;
+      state.panStart = {
+        x: evt.clientX,
+        y: evt.clientY,
+        panX: state.panX,
+        panY: state.panY,
+      };
+      el.canvasViewport.setPointerCapture(evt.pointerId);
+      return;
+    }
+
     if (state.locked) return;
     const layer = getActiveLayer();
     if (!layer) return;
@@ -524,7 +628,7 @@
     }
 
     evt.preventDefault();
-    el.canvas.setPointerCapture(evt.pointerId);
+    el.canvasViewport.setPointerCapture(evt.pointerId);
     state.activeStrokeBefore = layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     state.drawing = true;
     state.lastPoint = pt;
@@ -542,6 +646,31 @@
   }
 
   function moveStroke(evt) {
+    if (state.activePointers.has(evt.pointerId)) {
+      state.activePointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+    }
+
+    if (state.activePointers.size >= 2 && state.pinchStart) {
+      evt.preventDefault();
+      const pts = Array.from(state.activePointers.values());
+      const dist = getPointerDistance(pts[0], pts[1]);
+      const center = getPointerCenter(pts[0], pts[1]);
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, state.pinchStart.zoom * (dist / state.pinchStart.distance)));
+      state.zoom = nextZoom;
+      state.panX = state.pinchStart.panX + (center.x - state.pinchStart.center.x);
+      state.panY = state.pinchStart.panY + (center.y - state.pinchStart.center.y);
+      applyCanvasTransform();
+      return;
+    }
+
+    if (state.panning && state.panStart) {
+      evt.preventDefault();
+      state.panX = state.panStart.panX + (evt.clientX - state.panStart.x);
+      state.panY = state.panStart.panY + (evt.clientY - state.panStart.y);
+      applyCanvasTransform();
+      return;
+    }
+
     if (!state.drawing || state.locked) return;
     const layer = getActiveLayer();
     if (!layer) return;
@@ -568,7 +697,18 @@
     renderDisplayCanvas();
   }
 
-  function endStroke() {
+  function endStroke(evt) {
+    if (evt && state.activePointers.has(evt.pointerId)) {
+      state.activePointers.delete(evt.pointerId);
+    }
+    if (state.activePointers.size < 2) {
+      state.pinchStart = null;
+    }
+    if (state.panning) {
+      state.panning = false;
+      state.panStart = null;
+      return;
+    }
     if (!state.drawing) return;
     state.drawing = false;
     state.lastPoint = null;
@@ -677,10 +817,14 @@
 
   async function handleSubmit(timedOut) {
     if (state.submitting || !state.session) return;
-    state.locked = true;
     state.submitting = true;
     state.pendingTimedOut = timedOut;
-    stopTimer();
+
+    // Only lock & stop timer permanently when time actually ran out
+    if (timedOut) {
+      state.locked = true;
+      stopTimer();
+    }
     renderLayerPanel();
     updateHistoryButtons();
     el.submitDrawBtn.disabled = true;
@@ -688,10 +832,14 @@
     el.drawStatus.textContent = timedOut ? "時間切れ！レイヤーをまとめて自動提出しています..." : "レイヤーをまとめて提出しています...";
 
     try {
-      const blob = state.pendingBlob || (await flattenLayersToWebP(state.session.max_image_bytes || 1_048_576));
+      const blob = timedOut && state.pendingBlob
+        ? state.pendingBlob
+        : await flattenLayersToWebP(state.session.max_image_bytes || 1_048_576);
       state.pendingBlob = blob;
       await uploadAndNotify(blob, timedOut);
 
+      state.locked = true;
+      stopTimer();
       state.session = null;
       state.pendingBlob = null;
       el.drawStatus.textContent = "";
@@ -699,12 +847,18 @@
       await loadGallery(true);
       showView("gallery");
     } catch (err) {
+      if (!timedOut) {
+        // Keep drawing & timer alive on manual submit failure
+        state.pendingBlob = null;
+      }
       el.drawStatus.textContent = err.message;
       el.retrySubmitBtn.classList.remove("hidden");
       showToast(err.message, true);
     } finally {
       state.submitting = false;
       el.submitDrawBtn.disabled = false;
+      renderLayerPanel();
+      updateHistoryButtons();
     }
   }
 
@@ -723,6 +877,7 @@
       el.currentPromptAuthor.textContent = session.prompt_author ? `（出題: ${session.prompt_author}）` : "";
       el.drawStatus.textContent = "";
       el.retrySubmitBtn.classList.add("hidden");
+      resetZoom();
       resetLayers();
       showView("draw");
       startTimer();
@@ -869,12 +1024,23 @@
   el.submitDrawBtn.addEventListener("click", () => handleSubmit(false));
   el.retrySubmitBtn.addEventListener("click", () => handleSubmit(state.pendingTimedOut));
 
-  // Canvas events
-  el.canvas.addEventListener("pointerdown", startStroke);
-  el.canvas.addEventListener("pointermove", moveStroke);
-  el.canvas.addEventListener("pointerup", endStroke);
-  el.canvas.addEventListener("pointercancel", endStroke);
-  el.canvas.addEventListener("pointerleave", endStroke);
+  // Canvas viewport events (supports drawing + 2-finger pinch zoom/pan)
+  el.canvasViewport.addEventListener("pointerdown", startStroke);
+  el.canvasViewport.addEventListener("pointermove", moveStroke);
+  el.canvasViewport.addEventListener("pointerup", endStroke);
+  el.canvasViewport.addEventListener("pointercancel", endStroke);
+  el.canvasViewport.addEventListener("wheel", (evt) => {
+    if (!state.session) return;
+    if (evt.ctrlKey || evt.metaKey) {
+      evt.preventDefault();
+      const factor = evt.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setZoom(state.zoom * factor, evt.clientX, evt.clientY);
+    }
+  }, { passive: false });
+
+  el.zoomInBtn.addEventListener("click", () => setZoom(state.zoom * 1.25));
+  el.zoomOutBtn.addEventListener("click", () => setZoom(state.zoom / 1.25));
+  el.zoomResetBtn.addEventListener("click", resetZoom);
 
   // Tools
   document.querySelectorAll(".tool-btn").forEach((btn) => {
@@ -1002,13 +1168,26 @@
       redo();
       return;
     }
-    if (key === "b") setTool("pen");
+    if (key === " ") {
+      evt.preventDefault();
+      state.spaceHeld = true;
+      el.canvas.classList.add("pan-cursor");
+    } else if (key === "b") setTool("pen");
     else if (key === "m") setTool("marker");
     else if (key === "e") setTool("eraser");
     else if (key === "g") setTool("fill");
     else if (key === "i") setTool("eyedropper");
     else if (evt.key === "[") setCurrentBrushSize(getCurrentBrushSize() - 2);
     else if (evt.key === "]") setCurrentBrushSize(getCurrentBrushSize() + 2);
+  });
+
+  window.addEventListener("keyup", (evt) => {
+    if (evt.key === " ") {
+      state.spaceHeld = false;
+      if (state.tool !== "pan") {
+        el.canvas.classList.remove("pan-cursor");
+      }
+    }
   });
 
   // Prevent accidental tab close / reload during drawing
