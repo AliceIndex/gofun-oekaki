@@ -1,7 +1,12 @@
 (() => {
   const STORAGE_PASSCODE = "gofun_oekaki_passcode";
   const STORAGE_NICKNAME = "gofun_oekaki_nickname";
+  const CANVAS_WIDTH = 900;
+  const CANVAS_HEIGHT = 675;
+  const MAX_LAYERS = 5;
   const MAX_UNDO_STEPS = 25;
+  const MAX_RECENT_COLORS = 6;
+  const MARKER_ALPHA = 0.35;
 
   const API_BASE = (window.APP_CONFIG?.API_BASE_URL || "").replace(/\/$/, "");
 
@@ -16,12 +21,25 @@
     pendingBlob: null,
     pendingTimedOut: false,
     galleryNextToken: null,
-    tool: "pen",
+    // Drawing tools
+    tool: "pen", // pen | marker | eraser | fill | eyedropper
     color: "#222222",
-    brushSize: 6,
+    recentColors: [],
+    penSize: 6,
+    eraserSize: 18,
+    pressureEnabled: true,
+    showGrid: false,
     drawing: false,
     lastPoint: null,
+    prevMid: null,
+    // Layers (index 0 = bottom, last = top)
+    layers: [],
+    nextLayerNum: 1,
+    activeLayerId: null,
+    // History: { layerId, before, after }
     undoStack: [],
+    redoStack: [],
+    activeStrokeBefore: null,
   };
 
   const el = {
@@ -45,12 +63,28 @@
     currentPrompt: document.getElementById("current-prompt"),
     currentPromptAuthor: document.getElementById("current-prompt-author"),
     timerDisplay: document.getElementById("timer-display"),
+    canvasWrap: document.getElementById("canvas-wrap"),
     canvas: document.getElementById("draw-canvas"),
     colorPalette: document.getElementById("color-palette"),
+    colorPicker: document.getElementById("color-picker"),
+    recentColors: document.getElementById("recent-colors"),
     brushSize: document.getElementById("brush-size"),
-    penBtn: document.getElementById("pen-btn"),
-    eraserBtn: document.getElementById("eraser-btn"),
+    brushSizeLabel: document.getElementById("brush-size-label"),
+    brushPreviewDot: document.getElementById("brush-preview-dot"),
     undoBtn: document.getElementById("undo-btn"),
+    redoBtn: document.getElementById("redo-btn"),
+    clearLayerBtn: document.getElementById("clear-layer-btn"),
+    gridToggleBtn: document.getElementById("grid-toggle-btn"),
+    pressureToggleBtn: document.getElementById("pressure-toggle-btn"),
+    layerCount: document.getElementById("layer-count"),
+    layerList: document.getElementById("layer-list"),
+    addLayerBtn: document.getElementById("add-layer-btn"),
+    layerOpacity: document.getElementById("layer-opacity"),
+    layerOpacityLabel: document.getElementById("layer-opacity-label"),
+    layerUpBtn: document.getElementById("layer-up-btn"),
+    layerDownBtn: document.getElementById("layer-down-btn"),
+    layerMergeBtn: document.getElementById("layer-merge-btn"),
+    layerDeleteBtn: document.getElementById("layer-delete-btn"),
     submitDrawBtn: document.getElementById("submit-draw-btn"),
     retrySubmitBtn: document.getElementById("retry-submit-btn"),
     drawStatus: document.getElementById("draw-status"),
@@ -59,14 +93,14 @@
     loadMoreBtn: document.getElementById("load-more-btn"),
   };
 
-  const ctx = el.canvas.getContext("2d");
+  const displayCtx = el.canvas.getContext("2d");
 
   function showToast(message, isError = false) {
     el.toast.textContent = message;
     el.toast.classList.toggle("error", isError);
     el.toast.classList.remove("hidden");
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => el.toast.classList.add("hidden"), 4500);
+    showToast._timer = setTimeout(() => el.toast.classList.add("hidden"), 4000);
   }
 
   function showView(name) {
@@ -104,70 +138,449 @@
     return data;
   }
 
-  function fillWhiteCanvas() {
-    ctx.save();
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, el.canvas.width, el.canvas.height);
-    ctx.restore();
-    state.undoStack = [];
+  // ---- Layer helpers ----
+  function createLayer(name) {
+    const canvas = document.createElement("canvas");
+    canvas.width = CANVAS_WIDTH;
+    canvas.height = CANVAS_HEIGHT;
+    const ctx = canvas.getContext("2d");
+    const id = `layer-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const layer = {
+      id,
+      name: name || `レイヤー ${state.nextLayerNum++}`,
+      canvas,
+      ctx,
+      visible: true,
+      opacity: 1,
+    };
+    return layer;
   }
 
-  function saveUndoSnapshot() {
-    try {
-      if (state.undoStack.length >= MAX_UNDO_STEPS) {
-        state.undoStack.shift();
+  function getActiveLayer() {
+    return state.layers.find((l) => l.id === state.activeLayerId) || null;
+  }
+
+  function getLayerById(id) {
+    return state.layers.find((l) => l.id === id) || null;
+  }
+
+  function resetLayers() {
+    state.layers = [];
+    state.nextLayerNum = 1;
+    state.undoStack = [];
+    state.redoStack = [];
+    const base = createLayer("レイヤー 1（下塗り）");
+    const top = createLayer("レイヤー 2（線画）");
+    state.nextLayerNum = 3;
+    state.layers.push(base, top);
+    state.activeLayerId = top.id;
+    renderAll();
+  }
+
+  function compositeToCanvas(targetCtx, includeGrid) {
+    targetCtx.save();
+    targetCtx.globalAlpha = 1;
+    targetCtx.globalCompositeOperation = "source-over";
+    targetCtx.fillStyle = "#ffffff";
+    targetCtx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    for (const layer of state.layers) {
+      if (!layer.visible) continue;
+      targetCtx.globalAlpha = layer.opacity;
+      targetCtx.drawImage(layer.canvas, 0, 0);
+    }
+    targetCtx.globalAlpha = 1;
+
+    if (includeGrid && state.showGrid) {
+      targetCtx.strokeStyle = "rgba(80, 110, 140, 0.18)";
+      targetCtx.lineWidth = 1;
+      const step = 45;
+      targetCtx.beginPath();
+      for (let x = step; x < CANVAS_WIDTH; x += step) {
+        targetCtx.moveTo(x + 0.5, 0);
+        targetCtx.lineTo(x + 0.5, CANVAS_HEIGHT);
       }
-      state.undoStack.push(ctx.getImageData(0, 0, el.canvas.width, el.canvas.height));
-    } catch {
-      // Ignore snapshot failure on memory-constrained devices
+      for (let y = step; y < CANVAS_HEIGHT; y += step) {
+        targetCtx.moveTo(0, y + 0.5);
+        targetCtx.lineTo(CANVAS_WIDTH, y + 0.5);
+      }
+      targetCtx.stroke();
+    }
+    targetCtx.restore();
+  }
+
+  function renderDisplayCanvas() {
+    compositeToCanvas(displayCtx, true);
+  }
+
+  function renderLayerPanel() {
+    const active = getActiveLayer();
+    const activeIdx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+
+    el.layerCount.textContent = `(${state.layers.length}/${MAX_LAYERS})`;
+    el.addLayerBtn.disabled = state.layers.length >= MAX_LAYERS || state.locked;
+
+    el.layerList.innerHTML = "";
+    // Show top layer first in the UI list
+    for (let i = state.layers.length - 1; i >= 0; i--) {
+      const layer = state.layers[i];
+      const li = document.createElement("li");
+      li.className = "layer-item";
+      if (layer.id === state.activeLayerId) li.classList.add("active");
+      if (!layer.visible) li.classList.add("hidden-layer");
+
+      const visBtn = document.createElement("button");
+      visBtn.type = "button";
+      visBtn.className = "layer-vis-btn";
+      visBtn.textContent = layer.visible ? "👁" : "－";
+      visBtn.title = layer.visible ? "非表示にする" : "表示する";
+      visBtn.addEventListener("click", (evt) => {
+        evt.stopPropagation();
+        layer.visible = !layer.visible;
+        renderAll();
+      });
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "layer-name";
+      nameSpan.textContent = layer.name;
+
+      const opBadge = document.createElement("span");
+      opBadge.className = "layer-opacity-badge";
+      opBadge.textContent = `${Math.round(layer.opacity * 100)}%`;
+
+      li.addEventListener("click", () => {
+        state.activeLayerId = layer.id;
+        renderLayerPanel();
+      });
+
+      li.append(visBtn, nameSpan, opBadge);
+      el.layerList.appendChild(li);
+    }
+
+    if (active) {
+      const pct = Math.round(active.opacity * 100);
+      el.layerOpacity.value = String(pct);
+      el.layerOpacityLabel.textContent = `${pct}%`;
+    }
+
+    el.layerUpBtn.disabled = state.locked || activeIdx === -1 || activeIdx === state.layers.length - 1;
+    el.layerDownBtn.disabled = state.locked || activeIdx <= 0;
+    el.layerMergeBtn.disabled = state.locked || activeIdx <= 0;
+    el.layerDeleteBtn.disabled = state.locked || state.layers.length <= 1;
+  }
+
+  function updateHistoryButtons() {
+    el.undoBtn.disabled = state.locked || state.undoStack.length === 0;
+    el.redoBtn.disabled = state.locked || state.redoStack.length === 0;
+  }
+
+  function renderAll() {
+    renderDisplayCanvas();
+    renderLayerPanel();
+    updateHistoryButtons();
+  }
+
+  function pushHistory(layerId, before, after) {
+    if (!before || !after) return;
+    if (state.undoStack.length >= MAX_UNDO_STEPS) {
+      state.undoStack.shift();
+    }
+    state.undoStack.push({ layerId, before, after });
+    state.redoStack = [];
+    updateHistoryButtons();
+  }
+
+  function pruneHistoryForLayer(layerId) {
+    state.undoStack = state.undoStack.filter((entry) => entry.layerId !== layerId);
+    state.redoStack = state.redoStack.filter((entry) => entry.layerId !== layerId);
+    updateHistoryButtons();
+  }
+
+  function undo() {
+    if (state.locked || state.undoStack.length === 0) return;
+    const entry = state.undoStack.pop();
+    const layer = getLayerById(entry.layerId);
+    if (layer) {
+      layer.ctx.putImageData(entry.before, 0, 0);
+      state.redoStack.push(entry);
+      state.activeLayerId = layer.id;
+      renderAll();
     }
   }
 
+  function redo() {
+    if (state.locked || state.redoStack.length === 0) return;
+    const entry = state.redoStack.pop();
+    const layer = getLayerById(entry.layerId);
+    if (layer) {
+      layer.ctx.putImageData(entry.after, 0, 0);
+      state.undoStack.push(entry);
+      state.activeLayerId = layer.id;
+      renderAll();
+    }
+  }
+
+  // ---- Color / Brush UI ----
+  function getCurrentBrushSize() {
+    return state.tool === "eraser" ? state.eraserSize : state.penSize;
+  }
+
+  function setCurrentBrushSize(val) {
+    const clamped = Math.max(1, Math.min(48, Number(val)));
+    if (state.tool === "eraser") {
+      state.eraserSize = clamped;
+    } else {
+      state.penSize = clamped;
+    }
+    updateBrushUI();
+  }
+
+  function updateBrushUI() {
+    const size = getCurrentBrushSize();
+    el.brushSize.value = String(size);
+    el.brushSizeLabel.textContent = String(size);
+    const previewSize = Math.max(4, Math.min(30, size));
+    el.brushPreviewDot.style.width = `${previewSize}px`;
+    el.brushPreviewDot.style.height = `${previewSize}px`;
+    el.brushPreviewDot.style.background = state.tool === "eraser" ? "#ffffff" : state.color;
+    el.brushPreviewDot.style.border = state.tool === "eraser" ? "1.5px solid #666" : "none";
+  }
+
+  function setTool(tool) {
+    state.tool = tool;
+    document.querySelectorAll(".tool-btn").forEach((btn) => {
+      btn.classList.toggle("active-tool", btn.dataset.tool === tool);
+    });
+    updateBrushUI();
+  }
+
+  function setColor(hex, recordRecent = true) {
+    const normalized = hex.toLowerCase();
+    state.color = normalized;
+    el.colorPicker.value = normalized;
+    document.querySelectorAll(".swatch").forEach((s) => {
+      s.classList.toggle("active", s.dataset.color.toLowerCase() === normalized);
+    });
+    if (recordRecent) {
+      state.recentColors = [normalized, ...state.recentColors.filter((c) => c !== normalized)].slice(0, MAX_RECENT_COLORS);
+      renderRecentColors();
+    }
+    updateBrushUI();
+  }
+
+  function renderRecentColors() {
+    el.recentColors.innerHTML = "";
+    state.recentColors.forEach((hex) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "recent-swatch";
+      btn.style.background = hex;
+      btn.title = hex;
+      btn.addEventListener("click", () => {
+        setColor(hex, false);
+        if (state.tool === "eraser") setTool("pen");
+      });
+      el.recentColors.appendChild(btn);
+    });
+  }
+
+  // ---- Drawing math & tools ----
   function getCanvasPoint(evt) {
     const rect = el.canvas.getBoundingClientRect();
-    const scaleX = el.canvas.width / rect.width;
-    const scaleY = el.canvas.height / rect.height;
+    const scaleX = CANVAS_WIDTH / rect.width;
+    const scaleY = CANVAS_HEIGHT / rect.height;
+    const pressure = evt.pointerType === "pen" && state.pressureEnabled && evt.pressure > 0 ? evt.pressure : 0.65;
     return {
       x: (evt.clientX - rect.left) * scaleX,
       y: (evt.clientY - rect.top) * scaleY,
+      pressure,
     };
+  }
+
+  function computeWidth(pressure) {
+    const base = getCurrentBrushSize();
+    if (!state.pressureEnabled) return base;
+    // Gentle dynamic range so strokes remain controllable
+    return Math.max(1, base * (0.45 + pressure * 0.85));
+  }
+
+  function hexToRgba(hex) {
+    const clean = hex.replace("#", "");
+    const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, "$1$1") : clean, 16);
+    return [(num >> 16) & 255, (num >> 8) & 255, num & 255, 255];
+  }
+
+  function rgbToHex(r, g, b) {
+    return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  function floodFill(layer, startX, startY, fillHex) {
+    const x0 = Math.floor(startX);
+    const y0 = Math.floor(startY);
+    if (x0 < 0 || x0 >= CANVAS_WIDTH || y0 < 0 || y0 >= CANVAS_HEIGHT) return;
+
+    const img = layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    const data = img.data;
+    const idx = (y0 * CANVAS_WIDTH + x0) * 4;
+    const target = [data[idx], data[idx + 1], data[idx + 2], data[idx + 3]];
+    const fill = hexToRgba(fillHex);
+
+    const tol = 28;
+    const match = (i) =>
+      Math.abs(data[i] - target[0]) <= tol &&
+      Math.abs(data[i + 1] - target[1]) <= tol &&
+      Math.abs(data[i + 2] - target[2]) <= tol &&
+      Math.abs(data[i + 3] - target[3]) <= tol;
+
+    if (
+      Math.abs(target[0] - fill[0]) <= 2 &&
+      Math.abs(target[1] - fill[1]) <= 2 &&
+      Math.abs(target[2] - fill[2]) <= 2 &&
+      target[3] === 255
+    ) {
+      return;
+    }
+
+    const before = layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    const visited = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT);
+    const stack = [x0, y0];
+
+    while (stack.length > 0) {
+      const y = stack.pop();
+      const x = stack.pop();
+      const pos = y * CANVAS_WIDTH + x;
+      if (visited[pos]) continue;
+      const p = pos * 4;
+      if (!match(p)) continue;
+
+      visited[pos] = 1;
+      data[p] = fill[0];
+      data[p + 1] = fill[1];
+      data[p + 2] = fill[2];
+      data[p + 3] = 255;
+
+      if (x > 0) stack.push(x - 1, y);
+      if (x < CANVAS_WIDTH - 1) stack.push(x + 1, y);
+      if (y > 0) stack.push(x, y - 1);
+      if (y < CANVAS_HEIGHT - 1) stack.push(x, y + 1);
+    }
+
+    layer.ctx.putImageData(img, 0, 0);
+    pushHistory(layer.id, before, layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT));
+    renderDisplayCanvas();
+  }
+
+  function applyStrokeStyle(ctx) {
+    if (state.tool === "eraser") {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#000000";
+      ctx.fillStyle = "#000000";
+    } else if (state.tool === "marker") {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = MARKER_ALPHA;
+      ctx.strokeStyle = state.color;
+      ctx.fillStyle = state.color;
+    } else {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = state.color;
+      ctx.fillStyle = state.color;
+    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
   }
 
   function startStroke(evt) {
     if (state.locked) return;
+    const layer = getActiveLayer();
+    if (!layer) return;
+
+    const pt = getCanvasPoint(evt);
+
+    if (state.tool === "eyedropper") {
+      evt.preventDefault();
+      // Sample from the composited canvas without grid
+      const temp = document.createElement("canvas");
+      temp.width = CANVAS_WIDTH;
+      temp.height = CANVAS_HEIGHT;
+      compositeToCanvas(temp.getContext("2d"), false);
+      const px = temp.getContext("2d").getImageData(Math.floor(pt.x), Math.floor(pt.y), 1, 1).data;
+      setColor(rgbToHex(px[0], px[1], px[2]));
+      setTool("pen");
+      showToast("色をスポイトで取得しました");
+      return;
+    }
+
+    if (!layer.visible) {
+      showToast("非表示のレイヤーには描けません。表示をオンにしてください。", true);
+      return;
+    }
+
+    if (state.tool === "fill") {
+      evt.preventDefault();
+      floodFill(layer, pt.x, pt.y, state.color);
+      return;
+    }
+
     evt.preventDefault();
     el.canvas.setPointerCapture(evt.pointerId);
-    saveUndoSnapshot();
+    state.activeStrokeBefore = layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
     state.drawing = true;
-    const pt = getCanvasPoint(evt);
     state.lastPoint = pt;
+    state.prevMid = pt;
 
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, state.brushSize / 2, 0, Math.PI * 2);
-    ctx.fillStyle = state.tool === "eraser" ? "#ffffff" : state.color;
-    ctx.fill();
+    const lctx = layer.ctx;
+    lctx.save();
+    applyStrokeStyle(lctx);
+    const w = computeWidth(pt.pressure);
+    lctx.beginPath();
+    lctx.arc(pt.x, pt.y, w / 2, 0, Math.PI * 2);
+    lctx.fill();
+    lctx.restore();
+    renderDisplayCanvas();
   }
 
   function moveStroke(evt) {
     if (!state.drawing || state.locked) return;
+    const layer = getActiveLayer();
+    if (!layer) return;
     evt.preventDefault();
+
     const pt = getCanvasPoint(evt);
-    ctx.beginPath();
-    ctx.moveTo(state.lastPoint.x, state.lastPoint.y);
-    ctx.lineTo(pt.x, pt.y);
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.lineWidth = state.brushSize;
-    ctx.strokeStyle = state.tool === "eraser" ? "#ffffff" : state.color;
-    ctx.stroke();
+    const mid = {
+      x: (state.lastPoint.x + pt.x) / 2,
+      y: (state.lastPoint.y + pt.y) / 2,
+    };
+
+    const lctx = layer.ctx;
+    lctx.save();
+    applyStrokeStyle(lctx);
+    lctx.lineWidth = computeWidth(pt.pressure);
+    lctx.beginPath();
+    lctx.moveTo(state.prevMid.x, state.prevMid.y);
+    lctx.quadraticCurveTo(state.lastPoint.x, state.lastPoint.y, mid.x, mid.y);
+    lctx.stroke();
+    lctx.restore();
+
+    state.prevMid = mid;
     state.lastPoint = pt;
+    renderDisplayCanvas();
   }
 
   function endStroke() {
+    if (!state.drawing) return;
     state.drawing = false;
     state.lastPoint = null;
+    state.prevMid = null;
+    const layer = getActiveLayer();
+    if (layer && state.activeStrokeBefore) {
+      pushHistory(layer.id, state.activeStrokeBefore, layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT));
+    }
+    state.activeStrokeBefore = null;
   }
 
+  // ---- Timer & Submit ----
   function formatRemaining(ms) {
     const sec = Math.max(0, Math.ceil(ms / 1000));
     const m = String(Math.floor(sec / 60)).padStart(2, "0");
@@ -180,6 +593,8 @@
       clearInterval(state.timerId);
       state.timerId = null;
     }
+    el.timerDisplay.classList.remove("warning", "urgent");
+    el.canvasWrap.classList.remove("warning", "urgent");
   }
 
   function startTimer() {
@@ -189,7 +604,14 @@
       const nowServerMs = Date.now() + state.serverOffsetMs;
       const remaining = state.session.expires_at_ms - nowServerMs;
       el.timerDisplay.textContent = formatRemaining(remaining);
-      el.timerDisplay.classList.toggle("urgent", remaining <= 30_000);
+
+      const isUrgent = remaining <= 30_000;
+      const isWarning = !isUrgent && remaining <= 60_000;
+      el.timerDisplay.classList.toggle("urgent", isUrgent);
+      el.timerDisplay.classList.toggle("warning", isWarning);
+      el.canvasWrap.classList.toggle("urgent", isUrgent);
+      el.canvasWrap.classList.toggle("warning", isWarning);
+
       if (remaining <= 0) {
         stopTimer();
         handleSubmit(true);
@@ -199,10 +621,15 @@
     state.timerId = setInterval(update, 250);
   }
 
-  function canvasToWebP(maxBytes) {
+  function flattenLayersToWebP(maxBytes) {
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = CANVAS_WIDTH;
+    outCanvas.height = CANVAS_HEIGHT;
+    compositeToCanvas(outCanvas.getContext("2d"), false);
+
     return new Promise((resolve, reject) => {
       const tryQuality = (quality) => {
-        el.canvas.toBlob(
+        outCanvas.toBlob(
           (blob) => {
             if (!blob) {
               reject(new Error("画像の変換に失敗しました。"));
@@ -218,7 +645,7 @@
           quality
         );
       };
-      tryQuality(0.82);
+      tryQuality(0.84);
     });
   }
 
@@ -254,12 +681,14 @@
     state.submitting = true;
     state.pendingTimedOut = timedOut;
     stopTimer();
+    renderLayerPanel();
+    updateHistoryButtons();
     el.submitDrawBtn.disabled = true;
     el.retrySubmitBtn.classList.add("hidden");
-    el.drawStatus.textContent = timedOut ? "時間切れ！自動で提出しています..." : "提出しています...";
+    el.drawStatus.textContent = timedOut ? "時間切れ！レイヤーをまとめて自動提出しています..." : "レイヤーをまとめて提出しています...";
 
     try {
-      const blob = state.pendingBlob || (await canvasToWebP(state.session.max_image_bytes || 1_048_576));
+      const blob = state.pendingBlob || (await flattenLayersToWebP(state.session.max_image_bytes || 1_048_576));
       state.pendingBlob = blob;
       await uploadAndNotify(blob, timedOut);
 
@@ -294,7 +723,7 @@
       el.currentPromptAuthor.textContent = session.prompt_author ? `（出題: ${session.prompt_author}）` : "";
       el.drawStatus.textContent = "";
       el.retrySubmitBtn.classList.add("hidden");
-      fillWhiteCanvas();
+      resetLayers();
       showView("draw");
       startTimer();
     } catch (err) {
@@ -304,6 +733,7 @@
     }
   }
 
+  // ---- Gallery ----
   function renderArtCard(item) {
     const card = document.createElement("article");
     card.className = "art-card";
@@ -368,7 +798,7 @@
     }
   }
 
-  // Event bindings
+  // ---- Event bindings ----
   el.authForm.addEventListener("submit", async (evt) => {
     evt.preventDefault();
     const passcode = el.passcodeInput.value.trim();
@@ -396,6 +826,7 @@
 
   el.logoutBtn.addEventListener("click", () => {
     stopTimer();
+    state.session = null;
     state.passcode = "";
     localStorage.removeItem(STORAGE_PASSCODE);
     el.passcodeInput.value = "";
@@ -438,46 +869,155 @@
   el.submitDrawBtn.addEventListener("click", () => handleSubmit(false));
   el.retrySubmitBtn.addEventListener("click", () => handleSubmit(state.pendingTimedOut));
 
+  // Canvas events
   el.canvas.addEventListener("pointerdown", startStroke);
   el.canvas.addEventListener("pointermove", moveStroke);
   el.canvas.addEventListener("pointerup", endStroke);
   el.canvas.addEventListener("pointercancel", endStroke);
   el.canvas.addEventListener("pointerleave", endStroke);
 
+  // Tools
+  document.querySelectorAll(".tool-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setTool(btn.dataset.tool));
+  });
+
   el.colorPalette.addEventListener("click", (evt) => {
     const swatch = evt.target.closest(".swatch");
     if (!swatch) return;
-    state.color = swatch.dataset.color;
-    state.tool = "pen";
-    el.penBtn.classList.add("active-tool");
-    el.eraserBtn.classList.remove("active-tool");
-    document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s === swatch));
+    setColor(swatch.dataset.color);
+    if (state.tool === "eraser") setTool("pen");
   });
 
-  el.brushSize.addEventListener("input", () => {
-    state.brushSize = Number(el.brushSize.value);
+  el.colorPicker.addEventListener("input", () => {
+    setColor(el.colorPicker.value);
+    if (state.tool === "eraser") setTool("pen");
   });
 
-  el.penBtn.addEventListener("click", () => {
-    state.tool = "pen";
-    el.penBtn.classList.add("active-tool");
-    el.eraserBtn.classList.remove("active-tool");
+  el.brushSize.addEventListener("input", () => setCurrentBrushSize(el.brushSize.value));
+
+  el.undoBtn.addEventListener("click", undo);
+  el.redoBtn.addEventListener("click", redo);
+
+  el.clearLayerBtn.addEventListener("click", () => {
+    if (state.locked) return;
+    const layer = getActiveLayer();
+    if (!layer) return;
+    if (!confirm(`「${layer.name}」の内容をすべて消しますか？`)) return;
+    const before = layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    layer.ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    pushHistory(layer.id, before, layer.ctx.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT));
+    renderDisplayCanvas();
   });
 
-  el.eraserBtn.addEventListener("click", () => {
-    state.tool = "eraser";
-    el.eraserBtn.classList.add("active-tool");
-    el.penBtn.classList.remove("active-tool");
+  el.gridToggleBtn.addEventListener("click", () => {
+    state.showGrid = !state.showGrid;
+    el.gridToggleBtn.classList.toggle("active-tool", state.showGrid);
+    el.gridToggleBtn.setAttribute("aria-pressed", String(state.showGrid));
+    renderDisplayCanvas();
   });
 
-  el.undoBtn.addEventListener("click", () => {
-    if (state.locked || state.undoStack.length === 0) return;
-    const prev = state.undoStack.pop();
-    ctx.putImageData(prev, 0, 0);
+  el.pressureToggleBtn.addEventListener("click", () => {
+    state.pressureEnabled = !state.pressureEnabled;
+    el.pressureToggleBtn.classList.toggle("active-tool", state.pressureEnabled);
+    el.pressureToggleBtn.setAttribute("aria-pressed", String(state.pressureEnabled));
+  });
+
+  // Layer panel events
+  el.addLayerBtn.addEventListener("click", () => {
+    if (state.locked || state.layers.length >= MAX_LAYERS) return;
+    const activeIdx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+    const layer = createLayer();
+    state.layers.splice(activeIdx >= 0 ? activeIdx + 1 : state.layers.length, 0, layer);
+    state.activeLayerId = layer.id;
+    renderAll();
+  });
+
+  el.layerOpacity.addEventListener("input", () => {
+    const layer = getActiveLayer();
+    if (!layer) return;
+    layer.opacity = Number(el.layerOpacity.value) / 100;
+    renderAll();
+  });
+
+  el.layerUpBtn.addEventListener("click", () => {
+    const idx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+    if (idx < 0 || idx >= state.layers.length - 1) return;
+    [state.layers[idx], state.layers[idx + 1]] = [state.layers[idx + 1], state.layers[idx]];
+    renderAll();
+  });
+
+  el.layerDownBtn.addEventListener("click", () => {
+    const idx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+    if (idx <= 0) return;
+    [state.layers[idx - 1], state.layers[idx]] = [state.layers[idx], state.layers[idx - 1]];
+    renderAll();
+  });
+
+  el.layerMergeBtn.addEventListener("click", () => {
+    const idx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+    if (idx <= 0) return;
+    const top = state.layers[idx];
+    const bottom = state.layers[idx - 1];
+    bottom.ctx.save();
+    bottom.ctx.globalAlpha = top.visible ? top.opacity : 0;
+    bottom.ctx.drawImage(top.canvas, 0, 0);
+    bottom.ctx.restore();
+    state.layers.splice(idx, 1);
+    state.activeLayerId = bottom.id;
+    state.undoStack = [];
+    state.redoStack = [];
+    renderAll();
+    showToast(`「${top.name}」を「${bottom.name}」と結合しました`);
+  });
+
+  el.layerDeleteBtn.addEventListener("click", () => {
+    if (state.layers.length <= 1) return;
+    const idx = state.layers.findIndex((l) => l.id === state.activeLayerId);
+    if (idx < 0) return;
+    const removed = state.layers[idx];
+    if (!confirm(`「${removed.name}」を削除しますか？`)) return;
+    state.layers.splice(idx, 1);
+    pruneHistoryForLayer(removed.id);
+    state.activeLayerId = state.layers[Math.min(idx, state.layers.length - 1)].id;
+    renderAll();
   });
 
   el.refreshGalleryBtn.addEventListener("click", () => loadGallery(true));
   el.loadMoreBtn.addEventListener("click", () => loadGallery(false));
+
+  // Keyboard shortcuts while drawing
+  window.addEventListener("keydown", (evt) => {
+    if (!state.session || state.locked) return;
+    if (evt.target instanceof HTMLInputElement || evt.target instanceof HTMLTextAreaElement) return;
+
+    const key = evt.key.toLowerCase();
+    if ((evt.ctrlKey || evt.metaKey) && key === "z") {
+      evt.preventDefault();
+      if (evt.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if ((evt.ctrlKey || evt.metaKey) && key === "y") {
+      evt.preventDefault();
+      redo();
+      return;
+    }
+    if (key === "b") setTool("pen");
+    else if (key === "m") setTool("marker");
+    else if (key === "e") setTool("eraser");
+    else if (key === "g") setTool("fill");
+    else if (key === "i") setTool("eyedropper");
+    else if (evt.key === "[") setCurrentBrushSize(getCurrentBrushSize() - 2);
+    else if (evt.key === "]") setCurrentBrushSize(getCurrentBrushSize() + 2);
+  });
+
+  // Prevent accidental tab close / reload during drawing
+  window.addEventListener("beforeunload", (evt) => {
+    if (state.session && !state.submitting) {
+      evt.preventDefault();
+      evt.returnValue = "";
+    }
+  });
 
   // Apply passcode from invite link fragment (#key=...) without leaking to server logs
   function consumeInviteHash() {
@@ -495,7 +1035,8 @@
   // Init
   const joinedViaInvite = consumeInviteHash();
   el.nicknameInput.value = state.nickname;
-  fillWhiteCanvas();
+  setColor("#222222", false);
+  resetLayers();
   showView(state.passcode ? "home" : "auth");
   if (joinedViaInvite) {
     showToast("招待リンクからログインしました！");

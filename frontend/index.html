@@ -66,7 +66,7 @@
     <!-- 描画画面 -->
     <section id="draw-view" class="card view hidden">
       <div class="draw-header">
-        <div>
+        <div class="prompt-wrap">
           <span class="badge">お題</span>
           <strong id="current-prompt" class="prompt-title">-</strong>
           <span id="current-prompt-author" class="muted small"></span>
@@ -74,39 +74,95 @@
         <div id="timer-display" class="timer" aria-live="off">05:00</div>
       </div>
 
-      <div class="canvas-wrap">
-        <canvas id="draw-canvas" width="900" height="675"></canvas>
-      </div>
+      <div class="draw-workspace">
+        <!-- メイン描画エリア -->
+        <div class="draw-main">
+          <div id="canvas-wrap" class="canvas-wrap">
+            <canvas id="draw-canvas" width="900" height="675"></canvas>
+          </div>
 
-      <div class="toolbar">
-        <div class="tool-group" id="color-palette" aria-label="色選択">
-          <button type="button" class="swatch active" data-color="#222222" style="background:#222222" aria-label="黒"></button>
-          <button type="button" class="swatch" data-color="#e53935" style="background:#e53935" aria-label="赤"></button>
-          <button type="button" class="swatch" data-color="#1e88e5" style="background:#1e88e5" aria-label="青"></button>
-          <button type="button" class="swatch" data-color="#43a047" style="background:#43a047" aria-label="緑"></button>
-          <button type="button" class="swatch" data-color="#fb8c00" style="background:#fb8c00" aria-label="オレンジ"></button>
-          <button type="button" class="swatch" data-color="#8e24aa" style="background:#8e24aa" aria-label="紫"></button>
-          <button type="button" class="swatch" data-color="#8d6e63" style="background:#8d6e63" aria-label="茶"></button>
-          <button type="button" class="swatch" data-color="#fdd835" style="background:#fdd835" aria-label="黄"></button>
+          <!-- ツールバー：ツール選択 & 編集操作 -->
+          <div class="toolbar">
+            <div class="tool-group" aria-label="描画ツール">
+              <button type="button" class="btn small tool-btn active-tool" data-tool="pen" title="ペン (B)">ペン</button>
+              <button type="button" class="btn small tool-btn" data-tool="marker" title="マーカー (M)">マーカー</button>
+              <button type="button" class="btn small tool-btn" data-tool="eraser" title="消しゴム (E)">消しゴム</button>
+              <button type="button" class="btn small tool-btn" data-tool="fill" title="塗りつぶし (G)">バケツ</button>
+              <button type="button" class="btn small tool-btn" data-tool="eyedropper" title="スポイト (I)">スポイト</button>
+            </div>
+
+            <div class="tool-group" aria-label="編集操作">
+              <button type="button" id="undo-btn" class="btn small" title="元に戻す (Ctrl+Z)">戻す</button>
+              <button type="button" id="redo-btn" class="btn small" title="やり直す (Ctrl+Shift+Z)">やり直し</button>
+              <button type="button" id="clear-layer-btn" class="btn small">レイヤー全消し</button>
+              <button type="button" id="grid-toggle-btn" class="btn small" aria-pressed="false">方眼</button>
+              <button type="button" id="pressure-toggle-btn" class="btn small active-tool" aria-pressed="true">筆圧</button>
+            </div>
+          </div>
+
+          <!-- 色・太さ -->
+          <div class="toolbar color-bar">
+            <div class="tool-group palette-wrap">
+              <div id="color-palette" class="color-palette" aria-label="カラーパレット">
+                <button type="button" class="swatch active" data-color="#222222" style="background:#222222" aria-label="黒"></button>
+                <button type="button" class="swatch" data-color="#757575" style="background:#757575" aria-label="グレー"></button>
+                <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff;border-color:#ccc" aria-label="白"></button>
+                <button type="button" class="swatch" data-color="#e53935" style="background:#e53935" aria-label="赤"></button>
+                <button type="button" class="swatch" data-color="#f06292" style="background:#f06292" aria-label="ピンク"></button>
+                <button type="button" class="swatch" data-color="#fb8c00" style="background:#fb8c00" aria-label="オレンジ"></button>
+                <button type="button" class="swatch" data-color="#ffccbc" style="background:#ffccbc" aria-label="肌色"></button>
+                <button type="button" class="swatch" data-color="#fdd835" style="background:#fdd835" aria-label="黄"></button>
+                <button type="button" class="swatch" data-color="#9ccc65" style="background:#9ccc65" aria-label="黄緑"></button>
+                <button type="button" class="swatch" data-color="#43a047" style="background:#43a047" aria-label="緑"></button>
+                <button type="button" class="swatch" data-color="#29b6f6" style="background:#29b6f6" aria-label="水色"></button>
+                <button type="button" class="swatch" data-color="#1e88e5" style="background:#1e88e5" aria-label="青"></button>
+                <button type="button" class="swatch" data-color="#8e24aa" style="background:#8e24aa" aria-label="紫"></button>
+                <button type="button" class="swatch" data-color="#8d6e63" style="background:#8d6e63" aria-label="茶"></button>
+              </div>
+              <label class="color-picker-label" title="自由色を選ぶ">
+                <input type="color" id="color-picker" value="#222222" aria-label="自由色">
+              </label>
+              <div id="recent-colors" class="recent-colors" aria-label="最近使った色"></div>
+            </div>
+
+            <div class="tool-group width-control">
+              <div class="brush-preview-box" aria-hidden="true">
+                <span id="brush-preview-dot" class="brush-preview-dot"></span>
+              </div>
+              <span class="small">太さ <strong id="brush-size-label">6</strong></span>
+              <input type="range" id="brush-size" min="1" max="48" value="6">
+            </div>
+          </div>
         </div>
 
-        <label class="tool-group width-control">
-          <span class="small">太さ</span>
-          <input type="range" id="brush-size" min="2" max="32" value="6">
-        </label>
-
-        <div class="tool-group">
-          <button type="button" id="pen-btn" class="btn small active-tool">ペン</button>
-          <button type="button" id="eraser-btn" class="btn small">消しゴム</button>
-          <button type="button" id="undo-btn" class="btn small">1つ戻る</button>
-        </div>
+        <!-- レイヤーパネル -->
+        <aside class="layer-panel" aria-label="レイヤー">
+          <div class="layer-panel-header">
+            <h3 class="layer-title">レイヤー <span id="layer-count" class="muted small">(2/5)</span></h3>
+            <button type="button" id="add-layer-btn" class="btn small">＋追加</button>
+          </div>
+          <ul id="layer-list" class="layer-list"></ul>
+          <div class="layer-controls">
+            <label class="layer-opacity-row">
+              <span class="small">不透明度 <strong id="layer-opacity-label">100%</strong></span>
+              <input type="range" id="layer-opacity" min="10" max="100" value="100">
+            </label>
+            <div class="layer-action-row">
+              <button type="button" id="layer-up-btn" class="btn small" title="上へ移動">↑</button>
+              <button type="button" id="layer-down-btn" class="btn small" title="下へ移動">↓</button>
+              <button type="button" id="layer-merge-btn" class="btn small" title="下のレイヤーと結合">下と結合</button>
+              <button type="button" id="layer-delete-btn" class="btn small danger-text" title="レイヤー削除">削除</button>
+            </div>
+          </div>
+        </aside>
       </div>
 
       <div class="draw-actions">
-        <button type="button" id="submit-draw-btn" class="btn primary">描き終わった（提出する）</button>
+        <button type="button" id="submit-draw-btn" class="btn primary">描き終わった（1枚にまとめて提出）</button>
         <button type="button" id="retry-submit-btn" class="btn primary hidden">提出をやり直す</button>
       </div>
       <p id="draw-status" class="muted small"></p>
+      <p class="muted tiny shortcuts-hint">PCショートカット: Ctrl+Z 戻す / Ctrl+Shift+Z やり直し / B ペン / M マーカー / E 消しゴム / G バケツ / I スポイト / [ ] 太さ</p>
     </section>
 
     <!-- ギャラリー画面 -->
