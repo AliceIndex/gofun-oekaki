@@ -1024,6 +1024,19 @@
   el.submitDrawBtn.addEventListener("click", () => handleSubmit(false));
   el.retrySubmitBtn.addEventListener("click", () => handleSubmit(state.pendingTimedOut));
 
+  // Prevent accidental long-press selection / context menu in draw view
+  el.views.draw.addEventListener("contextmenu", (evt) => {
+    if (!(evt.target instanceof HTMLInputElement || evt.target instanceof HTMLTextAreaElement)) {
+      evt.preventDefault();
+    }
+  });
+  el.views.draw.addEventListener("selectstart", (evt) => {
+    if (!(evt.target instanceof HTMLInputElement || evt.target instanceof HTMLTextAreaElement)) {
+      evt.preventDefault();
+    }
+  });
+  el.canvasViewport.addEventListener("dragstart", (evt) => evt.preventDefault());
+
   // Canvas viewport events (supports drawing + 2-finger pinch zoom/pan)
   el.canvasViewport.addEventListener("pointerdown", startStroke);
   el.canvasViewport.addEventListener("pointermove", moveStroke);

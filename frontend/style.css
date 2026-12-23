@@ -184,6 +184,31 @@ input[type="password"] {
 }
 
 /* Draw View */
+#draw-view,
+#draw-view .toolbar,
+#draw-view .layer-panel,
+#draw-view .draw-header,
+#draw-view .draw-actions,
+#draw-view button,
+#draw-view .layer-item {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#draw-view button,
+#draw-view .swatch,
+#draw-view .recent-swatch,
+#draw-view .layer-vis-btn {
+  touch-action: manipulation;
+}
+
+#draw-view input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .draw-header {
   display: flex;
   flex-wrap: wrap;
