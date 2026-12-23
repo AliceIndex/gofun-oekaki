@@ -37,6 +37,7 @@
     passcodeInput: document.getElementById("passcode-input"),
     nicknameInput: document.getElementById("nickname-input"),
     logoutBtn: document.getElementById("logout-btn"),
+    copyInviteBtn: document.getElementById("copy-invite-btn"),
     promptForm: document.getElementById("prompt-form"),
     promptText: document.getElementById("prompt-text"),
     promptAuthor: document.getElementById("prompt-author"),
@@ -381,6 +382,18 @@
     showToast("合言葉を保存しました。");
   });
 
+  el.copyInviteBtn.addEventListener("click", async () => {
+    if (!state.passcode) return;
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const inviteUrl = `${baseUrl}#key=${encodeURIComponent(state.passcode)}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      showToast("招待リンクをコピーしました！");
+    } catch {
+      window.prompt("この招待リンクをコピーして共有してください：", inviteUrl);
+    }
+  });
+
   el.logoutBtn.addEventListener("click", () => {
     stopTimer();
     state.passcode = "";
@@ -466,8 +479,25 @@
   el.refreshGalleryBtn.addEventListener("click", () => loadGallery(true));
   el.loadMoreBtn.addEventListener("click", () => loadGallery(false));
 
+  // Apply passcode from invite link fragment (#key=...) without leaking to server logs
+  function consumeInviteHash() {
+    const rawHash = window.location.hash.replace(/^#/, "");
+    if (!rawHash) return false;
+    const params = new URLSearchParams(rawHash);
+    const key = (params.get("key") || params.get("passcode") || "").trim();
+    if (!key) return false;
+    state.passcode = key;
+    localStorage.setItem(STORAGE_PASSCODE, key);
+    history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    return true;
+  }
+
   // Init
+  const joinedViaInvite = consumeInviteHash();
   el.nicknameInput.value = state.nickname;
   fillWhiteCanvas();
   showView(state.passcode ? "home" : "auth");
+  if (joinedViaInvite) {
+    showToast("招待リンクからログインしました！");
+  }
 })();
